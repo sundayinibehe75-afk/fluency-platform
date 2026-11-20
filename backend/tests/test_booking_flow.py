@@ -307,7 +307,9 @@ async def test_webhook_confirms_booking_creates_room_and_emails(db):
     booking = (await db.execute(select(Booking).where(Booking.id == created.id))).scalar_one()
     assert booking.status == "confirmed"
     room.assert_awaited_once()
-    assert email.call_args.kwargs["template_name"] == "booking_confirmation"
+    templates = [c.kwargs["template_name"] for c in email.call_args_list]
+    assert "booking_confirmation" in templates  # to the student
+    assert "plan_notice" in templates  # "New lesson booked" alert to the tutor
 
 
 async def test_late_payment_for_taken_slot_is_refunded_not_double_booked(db):

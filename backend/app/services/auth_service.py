@@ -94,6 +94,24 @@ async def register_student(db: AsyncSession, data: RegisterRequest) -> TokenResp
             extra={"user_id": str(user.id)},
         )
 
+    from app.services import tutor_alerts
+
+    details = [f"Email: {tutor_alerts.html.escape(user.email)}"]
+    if user.cefr_level:
+        details.append(f"Level: {user.cefr_level}")
+    if user.learning_goal:
+        details.append(f"Goal: {tutor_alerts.GOALS.get(user.learning_goal, user.learning_goal)}")
+    await tutor_alerts.alert(
+        db,
+        f"New student: {user.first_name} {user.last_name}".strip(),
+        "A new student signed up",
+        f"<strong>{tutor_alerts.full_name(user)}</strong> just created an account.<br><br>"
+        + "<br>".join(details)
+        + "<br><br>Send a welcome message to help them book their free trial.",
+        "Message them",
+        f"/messages?student={user.id}",
+    )
+
     token = create_access_token(user.id, user.email, user.role)
     return TokenResponse(access_token=token)
 

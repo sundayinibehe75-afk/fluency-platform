@@ -14,6 +14,7 @@ from app.models.payment import Payment
 from app.models.price_config import PriceConfig
 from app.models.lesson_note import LessonNote
 from app.models.review import Review
+from app.models.schedule import TimeOff, WeeklyHours
 from app.models.subscription import Subscription
 from app.models.tutor import Tutor
 from app.models.user import User
@@ -30,6 +31,8 @@ __all__ = [
     "Payment",
     "PriceConfig",
     "Review",
+    "TimeOff",
+    "WeeklyHours",
     "Subscription",
     "Tutor",
     "User",

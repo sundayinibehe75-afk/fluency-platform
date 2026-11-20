@@ -538,10 +538,16 @@ function StudentsTab() {
                     )}
                   </td>
                   <td>{s.trial_available ? 'Not used' : 'Used'}</td>
-                  <td>
+                  <td className="admin-credits-actions">
                     <button className="btn btn-outline-dark btn-sm" onClick={() => setOpenId(openId === s.id ? null : s.id)}>
                       {openId === s.id ? 'Close' : 'Lessons'}
                     </button>
+                    <Link
+                      className="btn btn-primary btn-sm"
+                      to={`/messages?student=${s.id}&name=${encodeURIComponent(`${s.first_name} ${s.last_name}`.trim())}`}
+                    >
+                      Message
+                    </Link>
                   </td>
                 </tr>
                 {openId === s.id && (
@@ -621,6 +627,138 @@ function TimeOffTab() {
       </button>
       {message && <p className="admin-form-message" style={{ marginTop: '1rem' }}>{message}</p>}
     </div>
+  )
+}
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const HALF_HOURS = Array.from({ length: 49 }, (_, i) =>
+  `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`
+)
+
+// Regular weekly free hours: the site keeps free time open from these
+// automatically, so students can always book even if you forget to add slots.
+function WeeklyHoursEditor({ onSaved }) {
+  const api = useApi()
+  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const [days, setDays] = useState(() => WEEKDAYS.map(() => []))
+  const [weeksAhead, setWeeksAhead] = useState(4)
+  const [savedTz, setSavedTz] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    api.get(`/availability/weekly-hours?tutor_id=${TUTOR_ID}`).then((res) => {
+      const next = WEEKDAYS.map(() => [])
+      for (const h of res.data.hours || []) next[h.weekday].push({ start: h.start, end: h.end })
+      setDays(next)
+      setWeeksAhead(res.data.weeks_ahead || 4)
+      setSavedTz(res.data.timezone)
+    }).catch(() => {})
+  }, [])
+
+  function update(day, index, field, value) {
+    setDays((prev) => prev.map((periods, d) => (
+      d !== day ? periods : periods.map((p, i) => (i === index ? { ...p, [field]: value } : p))
+    )))
+  }
+
+  function addPeriod(day) {
+    setDays((prev) => prev.map((periods, d) => {
+      if (d !== day) return periods
+      const last = periods[periods.length - 1]
+      const start = last ? last.end : '09:00'
+      const startIdx = HALF_HOURS.indexOf(start)
+      const end = HALF_HOURS[Math.min(startIdx + 6, 48)]
+      return start === '24:00' ? periods : [...periods, { start, end }]
+    }))
+  }
+
+  function removePeriod(day, index) {
+    setDays((prev) => prev.map((periods, d) => (d !== day ? periods : periods.filter((_, i) => i !== index))))
+  }
+
+  function copyToWeekdays(day) {
+    setDays((prev) => prev.map((periods, d) => (d < 5 ? prev[day].map((p) => ({ ...p })) : periods)))
+  }
+
+  async function save() {
+    setSaving(true)
+    setMessage('')
+    try {
+      const hours = days.flatMap((periods, weekday) => periods.map((p) => ({ weekday, ...p })))
+      const res = await api.put('/availability/weekly-hours', {
+        tutor_id: TUTOR_ID,
+        timezone: browserTz,
+        weeks_ahead: weeksAhead,
+        hours,
+      })
+      setSavedTz(res.data.timezone)
+      setMessage(
+        hours.length === 0
+          ? 'Saved. Automatic free time is off.'
+          : `Saved. ${res.data.created} free time${res.data.created === 1 ? '' : 's'} added for the next ${weeksAhead} weeks.`
+      )
+      onSaved()
+    } catch (err) {
+      setMessage(getErrorMessage(err, 'Could not save your weekly hours.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="weekly-hours">
+      <h3>Weekly hours</h3>
+      <p className="admin-muted">
+        Set the times you're usually free. The site keeps them open for students to book {weeksAhead} weeks ahead,
+        adding new days automatically, so you never run out of free time. Booked lessons and Time Off are never
+        touched; deleting a free time below keeps that time closed.
+      </p>
+      <div className="weekly-hours-grid">
+        {WEEKDAYS.map((name, day) => (
+          <div className="weekly-hours-day" key={name}>
+            <span className="weekly-hours-name">{name}</span>
+            <div className="weekly-hours-periods">
+              {days[day].length === 0 && <span className="admin-muted">Not available</span>}
+              {days[day].map((p, i) => (
+                <span className="weekly-hours-period" key={i}>
+                  <select value={p.start} onChange={(e) => update(day, i, 'start', e.target.value)} aria-label={`${name} from`}>
+                    {HALF_HOURS.slice(0, 48).map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  –
+                  <select value={p.end} onChange={(e) => update(day, i, 'end', e.target.value)} aria-label={`${name} until`}>
+                    {HALF_HOURS.slice(1).map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <button type="button" className="weekly-hours-x" onClick={() => removePeriod(day, i)} aria-label="Remove">✕</button>
+                </span>
+              ))}
+            </div>
+            <span className="weekly-hours-tools">
+              <button type="button" className="link-button" onClick={() => addPeriod(day)}>+ Add</button>
+              {day === 0 && days[0].length > 0 && (
+                <button type="button" className="link-button" onClick={() => copyToWeekdays(0)}>Copy to Mon–Fri</button>
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="weekly-hours-footer">
+        <label>
+          Keep open
+          <select value={weeksAhead} onChange={(e) => setWeeksAhead(Number(e.target.value))}>
+            {[2, 4, 6, 8].map((w) => <option key={w} value={w}>{w} weeks ahead</option>)}
+          </select>
+        </label>
+        <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={saving}>
+          {saving ? 'Saving…' : 'Save weekly hours'}
+        </button>
+        <span className="admin-muted">Times in {browserTz}</span>
+        {savedTz && savedTz !== browserTz && (
+          <span className="admin-muted">(last saved in {savedTz}; saving switches to {browserTz})</span>
+        )}
+      </div>
+      {message && <p className="weekly-hours-message">{message}</p>}
+    </section>
   )
 }
 
@@ -741,7 +879,11 @@ function AvailabilityTab() {
 
   return (
     <div>
-      <h3 style={{ marginBottom: '1.5rem' }}>Add Availability</h3>
+      <WeeklyHoursEditor onSaved={fetchSlots} />
+      <h3 style={{ marginBottom: '0.5rem' }}>Add one-off free time</h3>
+      <p className="admin-muted" style={{ marginBottom: '1.25rem' }}>
+        For extra times outside your weekly hours.
+      </p>
       <form onSubmit={handleSubmit} style={{ maxWidth: '500px', marginBottom: '2rem' }}>
         <div className="admin-form-group">
           <label htmlFor="start-date">Date</label>

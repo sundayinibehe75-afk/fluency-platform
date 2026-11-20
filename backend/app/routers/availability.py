@@ -8,6 +8,9 @@ Endpoints:
 - GET    /availability/all?tutor_id= — admin only, all future slots incl. booked/blocked
 - POST   /availability/block         — admin only, time off: block free slots in a range
 - POST   /availability/unblock       — admin only, reopen blocked slots in a range
+- GET    /availability/weekly-hours  — admin only, the regular weekly free hours
+- PUT    /availability/weekly-hours  — admin only, replace them (free time is then kept
+                                       open automatically, weeks_ahead weeks ahead)
 """
 import uuid
 from typing import List
@@ -23,8 +26,9 @@ from app.schemas.availability import (
     SlotUpdate,
     TimeOffRequest,
     TimeOffResult,
+    WeeklySchedule,
 )
-from app.services import availability_service
+from app.services import availability_service, schedule_service
 
 router = APIRouter(prefix="/availability", tags=["availability"])
 
@@ -69,6 +73,26 @@ async def unblock_time(
     current_user: User = Depends(require_role("admin")),
 ) -> TimeOffResult:
     return TimeOffResult(**await availability_service.unblock_time(db, body.tutor_id, body.start_at, body.end_at))
+
+
+@router.get("/weekly-hours")
+async def get_weekly_hours(
+    tutor_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_role("admin")),
+) -> dict:
+    return await schedule_service.get_schedule(db, tutor_id)
+
+
+@router.put("/weekly-hours")
+async def set_weekly_hours(
+    body: WeeklySchedule,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_role("admin")),
+) -> dict:
+    return await schedule_service.set_schedule(
+        db, body.tutor_id, body.timezone, body.weeks_ahead, [h.model_dump() for h in body.hours]
+    )
 
 
 @router.post("", response_model=List[SlotResponse], status_code=201)

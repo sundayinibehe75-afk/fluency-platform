@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { useApi } from '../../hooks/useApi'
 import { formatDate } from '../../utils/dateUtils'
@@ -11,6 +11,10 @@ const TUTOR_ID = import.meta.env.VITE_TUTOR_ID || '00000000-0000-0000-0000-00000
 export default function Inbox() {
   const { user } = useAuth()
   const api = useApi()
+  // The tutor can open a conversation with any student from a link, e.g.
+  // Admin > Students > Message, or the "new student" alert email.
+  const [searchParams] = useSearchParams()
+  const studentParam = user?.role === 'admin' ? searchParams.get('student') : null
 
   const [threads, setThreads] = useState([])
   const [threadsLoading, setThreadsLoading] = useState(true)
@@ -65,6 +69,32 @@ export default function Inbox() {
         } catch (tutorErr) {
           console.error('Failed to load tutor for messaging:', tutorErr)
         }
+      }
+      if (studentParam) {
+        let target = list.find((t) => t.other_user_id === studentParam)
+        if (!target) {
+          let name = searchParams.get('name')
+          if (!name) {
+            try {
+              const studentsRes = await api.get('/admin/students')
+              const found = (studentsRes.data || []).find((s) => s.id === studentParam)
+              if (found) name = `${found.first_name} ${found.last_name}`.trim()
+            } catch {
+              /* the name is only for display */
+            }
+          }
+          target = {
+            other_user_id: studentParam,
+            other_user_name: name || 'Student',
+            last_message_preview: 'Start a conversation',
+            last_message_at: null,
+            unread_count: 0,
+          }
+          list = [target, ...list]
+        }
+        setThreads(list)
+        handleSelectThread(target)
+        return
       }
       setThreads(list)
     } catch (err) {

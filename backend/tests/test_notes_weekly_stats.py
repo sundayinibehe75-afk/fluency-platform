@@ -79,7 +79,8 @@ async def test_confirmation_email_shows_the_students_local_time(db):
     slot = await _slot(db, tutor)
     with _quiet() as (email, _):
         await booking_service.create_booking(db, student.id, slot.id, "trial")
-    assert email.call_args.kwargs["context"]["lesson_time"].endswith("(America/New_York)")
+    to_student = next(c for c in email.call_args_list if c.kwargs["to"] == student.email)
+    assert to_student.kwargs["context"]["lesson_time"].endswith("(America/New_York)")
 
 
 # ---------------------------------------------------------------------------
@@ -154,8 +155,12 @@ async def test_weekly_booking_books_every_week_while_lessons_last(db):
     assert [b.slot_id for b in result["booked"]] == [s.id for s in slots[:3]]  # 3 lessons only
     assert grant.used == 3
     assert room.await_count == 3
-    assert email.call_count == 1  # one summary email, not one per lesson
-    assert email.call_args.kwargs["template_name"] == "weekly_confirmation"
+    to_student = [c for c in email.call_args_list if c.kwargs["to"] == student.email]
+    assert len(to_student) == 1  # one summary email, not one per lesson
+    assert to_student[0].kwargs["template_name"] == "weekly_confirmation"
+    to_tutor = [c for c in email.call_args_list if c.kwargs["to"] != student.email]
+    assert len(to_tutor) == 1  # and one alert for the tutor
+    assert "3 weekly" in to_tutor[0].kwargs["context"]["body_text"]
 
 
 async def test_weekly_booking_skips_weeks_without_a_free_slot(db):

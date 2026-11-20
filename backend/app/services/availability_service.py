@@ -290,6 +290,13 @@ async def delete_slot(
     elif active is not None:
         active.status = "cancelled"
 
+    # Deleting future free time means "not available then": remember it so
+    # the automatic weekly hours don't put it back
+    if slot.status == "available" and active is None and slot.end_at > datetime.now(tz=timezone.utc):
+        from app.services import schedule_service
+
+        await schedule_service.add_time_off(db, slot.tutor_id, slot.start_at, slot.end_at)
+
     history_result = await db.execute(
         select(Booking.id).where(Booking.slot_id == slot_id).limit(1)
     )
@@ -351,6 +358,10 @@ async def block_time(
     booked = await db.execute(
         select(AvailabilitySlot.id).where(and_(in_range, AvailabilitySlot.status == "booked"))
     )
+    # Remember it, so automatic weekly hours never fill this range
+    from app.services import schedule_service
+
+    await schedule_service.add_time_off(db, tutor_id, start_at, end_at)
     await db.flush()
     logger.info("Time off blocked", extra={"tutor_id": str(tutor_id), "slots": changed})
     return {"changed": changed, "booked_lessons_in_range": len(booked.all())}
@@ -378,5 +389,10 @@ async def unblock_time(
         if slot.status == "blocked":  # may already be joined into a neighbour
             await slot_service.release(db, slot)
             changed += 1
+    # Forget the time off and let the weekly hours fill the range again
+    from app.services import schedule_service
+
+    await schedule_service.remove_time_off(db, tutor_id, start_at, end_at)
+    changed += await schedule_service.fill_availability(db, tutor_id)
     await db.flush()
     return {"changed": changed, "booked_lessons_in_range": 0}

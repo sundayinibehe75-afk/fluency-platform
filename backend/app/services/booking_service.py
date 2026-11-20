@@ -264,7 +264,11 @@ async def create_booking(
 
 
 async def notify_booking_confirmed(
-    db: AsyncSession, booking_id: uuid.UUID, send_email: bool = True
+    db: AsyncSession,
+    booking_id: uuid.UUID,
+    send_email: bool = True,
+    alert_tutor: bool = True,
+    moved_from: datetime | None = None,
 ) -> None:
     """Send the confirmation email and create the video room for a booking.
 
@@ -277,6 +281,7 @@ async def notify_booking_confirmed(
     from app.services.notification_service import send_email_later
     from app.services.video_service import create_room
 
+    row = None
     try:
         result = await db.execute(
             select(Booking, AvailabilitySlot, User)
@@ -302,6 +307,35 @@ async def notify_booking_confirmed(
             "Failed to send booking confirmation email",
             extra={"booking_id": str(booking_id)},
         )
+
+    if row is not None and send_email and alert_tutor:
+        from app.services import tutor_alerts
+
+        booking, slot, student = row
+        minutes = slot.duration_minutes
+        kind = tutor_alerts.KINDS.get(booking.booking_type, "lesson")
+        if moved_from is not None:
+            await tutor_alerts.alert(
+                db,
+                f"Lesson moved: {student.first_name} {student.last_name}".strip(),
+                "A student rescheduled a lesson",
+                lambda tutor: (
+                    f"<strong>{tutor_alerts.full_name(student)}</strong> moved their {minutes}-minute lesson from "
+                    f"{tutor_alerts.when(moved_from, tutor)} to <strong>{tutor_alerts.when(slot.start_at, tutor)}</strong>."
+                ),
+                "See bookings",
+            )
+        else:
+            await tutor_alerts.alert(
+                db,
+                f"New booking: {student.first_name} {student.last_name}".strip(),
+                "New lesson booked",
+                lambda tutor: (
+                    f"<strong>{tutor_alerts.full_name(student)}</strong> booked a {minutes}-minute {kind} on "
+                    f"<strong>{tutor_alerts.when(slot.start_at, tutor)}</strong>."
+                ),
+                "See bookings",
+            )
 
     try:
         await create_room(db, booking_id)
@@ -431,10 +465,27 @@ async def cancel_booking(
     booking.status = "cancelled"
     booking.reserved_until = None
     await db.flush()
+    lesson_start = slot.start_at if slot is not None else None
+    lesson_minutes = slot.duration_minutes if slot is not None else None
     if slot is not None and slot.status in ("booked", "available"):
         from app.services import slot_service
 
         await slot_service.release(db, slot)
+
+    if was_confirmed and not is_admin and lesson_start is not None:
+        from app.services import tutor_alerts
+
+        late = "" if in_time else " (less than 12 hours before, so it counts as taken)"
+        await tutor_alerts.alert(
+            db,
+            f"Lesson cancelled: {actor.first_name} {actor.last_name}".strip(),
+            "A student cancelled a lesson",
+            lambda tutor: (
+                f"<strong>{tutor_alerts.full_name(actor)}</strong> cancelled their {lesson_minutes}-minute lesson on "
+                f"<strong>{tutor_alerts.when(lesson_start, tutor)}</strong>{late}. That time is free again."
+            ),
+            "See bookings",
+        )
 
     refunded = False
     if should_refund:
@@ -657,7 +708,9 @@ async def reschedule_booking(
         extra={"booking_id": str(booking.id), "actor_id": str(actor.id), "new_slot_id": str(new_slot.id)},
     )
     # New confirmation email with the new time, and a new video room
-    await notify_booking_confirmed(db, booking.id)
+    await notify_booking_confirmed(
+        db, booking.id, alert_tutor=not is_admin, moved_from=old_slot.start_at if old_slot else None
+    )
     await db.refresh(booking)
     return _booking_to_response(booking, new_slot)
 
@@ -793,6 +846,19 @@ async def book_weekly(
         )
     except Exception:
         logger.exception("Failed to send weekly booking email", extra={"student_id": str(student.id)})
+
+    from app.services import tutor_alerts
+
+    await tutor_alerts.alert(
+        db,
+        f"Weekly lessons booked: {student.first_name} {student.last_name}".strip(),
+        "A student booked weekly lessons",
+        lambda tutor: (
+            f"<strong>{tutor_alerts.full_name(student)}</strong> booked {len(booked)} weekly "
+            f"{minutes}-minute lessons, starting <strong>{tutor_alerts.when(booked[0].start_at, tutor)}</strong>."
+        ),
+        "See bookings",
+    )
 
     return {"booked": booked, "skipped": skipped}
 

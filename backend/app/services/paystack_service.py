@@ -526,6 +526,24 @@ async def _grant_package(db: AsyncSession, reference: str, metadata: dict, data:
             )
 
     await db.flush()
+    student = await db.get(User, student_id)
+    if student is not None:
+        from app.services import tutor_alerts
+
+        renews = renewing is not None or (
+            metadata.get("auto_renew") in (True, "true", "True", 1)
+        )
+        await tutor_alerts.alert(
+            db,
+            ("Plan renewed: " if renewing is not None else "Plan bought: ")
+            + f"{student.first_name} {student.last_name}".strip(),
+            "Your plan renewed" if renewing is not None else "A student bought a plan",
+            f"<strong>{tutor_alerts.full_name(student)}</strong> "
+            + ("renewed" if renewing is not None else "bought")
+            + f" <strong>{plan.label}</strong> (${plan.price_cents / 100:,.2f})"
+            + (", renewing monthly." if renews and renewing is None else "."),
+            "See students",
+        )
     logger.info(
         "Lesson package granted",
         extra={"student_id": str(student_id), "product_key": plan.product_key, "lessons": plan.lessons_per_month},

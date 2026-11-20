@@ -67,3 +67,18 @@ class TimeOffRequest(AppBaseModel):
 class TimeOffResult(AppBaseModel):
     changed: int
     booked_lessons_in_range: int = 0
+
+
+class WeeklyPeriod(AppBaseModel):
+    """A regular free period, e.g. weekday 0 (Monday) 09:00-12:00 local time."""
+
+    weekday: int = Field(ge=0, le=6)
+    start: str = Field(pattern=r"^\d{2}:\d{2}$")
+    end: str = Field(pattern=r"^\d{2}:\d{2}$")
+
+
+class WeeklySchedule(AppBaseModel):
+    tutor_id: uuid.UUID
+    timezone: str = Field(min_length=1, max_length=64)
+    weeks_ahead: int = Field(default=4, ge=1, le=12)
+    hours: list[WeeklyPeriod] = Field(default_factory=list, max_length=50)

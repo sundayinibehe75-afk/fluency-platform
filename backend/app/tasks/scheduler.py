@@ -50,6 +50,7 @@ def start_background_jobs() -> list[asyncio.Task]:
     from app.services.credit_service import send_expiry_reminders
     from app.services.messaging_service import notify_unread_messages
     from app.services.paystack_service import renew_due_plans
+    from app.services.schedule_service import fill_availability
     from app.tasks.reminder_task import send_lesson_reminders
 
     return [
@@ -59,4 +60,5 @@ def start_background_jobs() -> list[asyncio.Task]:
         asyncio.create_task(_every(3600, "send_lesson_reminders", send_lesson_reminders)),
         asyncio.create_task(_every(3600, "send_expiry_reminders", send_expiry_reminders)),
         asyncio.create_task(_every(3600, "renew_due_plans", renew_due_plans)),
+        asyncio.create_task(_every(3600, "fill_availability", fill_availability)),
     ]
