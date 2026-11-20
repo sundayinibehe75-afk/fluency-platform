@@ -211,3 +211,31 @@ async def test_tutor_is_emailed_when_a_student_cancels_but_not_when_tutor_does(d
             assert len(alerts) == 1 and "cancelled" in alerts[0].kwargs["context"]["body_text"]
         else:
             assert alerts == []
+
+
+async def test_manual_slot_next_to_weekly_hours_is_joined_so_every_start_shows(db):
+    """Saturday case: an older manual 09:00-10:00 next to automatic time from
+    10:00 hid the 09:30 start for 60-minute lessons."""
+    from app.models.availability_slot import AvailabilitySlot
+    from app.services import availability_service, schedule_service
+
+    _, tutor = await _tutor(db)
+    tz = ZoneInfo(LAGOS)
+    day = (datetime.now(tz) + timedelta(days=2)).date()
+    nine = datetime(day.year, day.month, day.day, 9, tzinfo=tz).astimezone(timezone.utc)
+    db.add(AvailabilitySlot(tutor_id=tutor.id, start_at=nine, end_at=nine + timedelta(hours=1),
+                            duration_minutes=60, status="available"))
+    db.add(AvailabilitySlot(tutor_id=tutor.id, start_at=nine + timedelta(hours=1), end_at=nine + timedelta(hours=11),
+                            duration_minutes=600, status="available"))
+    await db.flush()
+
+    weekday = day.weekday()
+    await schedule_service.set_schedule(db, tutor.id, LAGOS, 1, [{"weekday": weekday, "start": "09:00", "end": "20:00"}])
+    assert (nine, nine + timedelta(hours=11)) in await _free(db, tutor.id)  # one block now
+    starts = [o.start_at for o in await availability_service.list_available_slots(db, tutor.id, 60)]
+    assert nine + timedelta(minutes=30) in starts
+
+    # Nothing changes on the next run (no churn)
+    before = await _free(db, tutor.id)
+    await schedule_service.fill_availability(db, tutor.id)
+    assert await _free(db, tutor.id) == before

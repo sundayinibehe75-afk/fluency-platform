@@ -245,6 +245,8 @@ async def fill_availability(db: AsyncSession, tutor_id: uuid.UUID | None = None)
                     )
                     busy.append((f_start, f_end))
                     created += 1
+                await db.flush()
+                await _join_touching_free(db, tid, start, end)
 
         # Old time off is no longer needed
         await db.execute(delete(TimeOff).where(TimeOff.tutor_id == tid, TimeOff.end_at < now - timedelta(days=1)))
@@ -252,6 +254,56 @@ async def fill_availability(db: AsyncSession, tutor_id: uuid.UUID | None = None)
     if created:
         logger.info("Automatic free time created", extra={"slots": created})
     return created
+
+
+async def _join_touching_free(db: AsyncSession, tutor_id: uuid.UUID, start: datetime, end: datetime) -> None:
+    """Join free slots that touch inside one weekly-hours period into one,
+    e.g. an older manual 09:00-10:00 next to automatic 10:00-20:00. Separate
+    blocks would hide lesson starts that cross the join (a 60-minute lesson
+    at 09:30). Slots with a booking in progress are left alone."""
+    from app.services import slot_service
+
+    slots = (
+        await db.execute(
+            select(AvailabilitySlot)
+            .where(
+                AvailabilitySlot.tutor_id == tutor_id,
+                AvailabilitySlot.status == "available",
+                AvailabilitySlot.start_at >= start,
+                AvailabilitySlot.end_at <= end,
+            )
+            .order_by(AvailabilitySlot.start_at)
+        )
+    ).scalars().all()
+    free = [s for s in slots if not await slot_service.has_active_booking(db, s.id)]
+
+    chains, chain = [], []
+    for slot in free:
+        if chain and chain[-1].end_at == slot.start_at:
+            chain.append(slot)
+        else:
+            if len(chain) > 1:
+                chains.append(chain)
+            chain = [slot]
+    if len(chain) > 1:
+        chains.append(chain)
+
+    for chain in chains:
+        joined_start, joined_end = chain[0].start_at, chain[-1].end_at
+        for piece in chain:
+            await slot_service._retire(db, piece)
+        await db.flush()
+        db.add(
+            AvailabilitySlot(
+                tutor_id=tutor_id,
+                start_at=joined_start,
+                end_at=joined_end,
+                duration_minutes=int((joined_end - joined_start).total_seconds() // 60),
+                status="available",
+                recurrence_group_id=auto_group(tutor_id),
+            )
+        )
+    await db.flush()
 
 
 async def add_time_off(db: AsyncSession, tutor_id: uuid.UUID, start_at: datetime, end_at: datetime) -> None:
