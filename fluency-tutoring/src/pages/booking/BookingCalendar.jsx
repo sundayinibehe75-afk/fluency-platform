@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
-import { nairaHint, usePaymentConfig } from '../../hooks/usePaymentConfig'
 import { useApi } from '../../hooks/useApi'
 import { useAuth } from '../../hooks/useAuth'
 import { toLocalTime, formatDate } from '../../utils/dateUtils'
@@ -49,7 +48,6 @@ export default function BookingCalendar() {
   const [account, setAccount] = useState(null)
   const [bookingType, setBookingType] = useState(null)
   const [weekly, setWeekly] = useState(false)
-  const payConfig = usePaymentConfig()
 
   // Lesson length: 30 or 60 minutes (the free trial is always 60)
   const [minutes, setMinutes] = useState(params.get('minutes') === '30' ? 30 : 60)
@@ -245,8 +243,7 @@ export default function BookingCalendar() {
                     <>
                       Single lesson{' '}
                       <small>
-                        (${(singlePrices[minutes] / 100).toFixed(0)}
-                        {nairaHint(payConfig, singlePrices[minutes]) ? `, ${nairaHint(payConfig, singlePrices[minutes])} in naira` : ''}, pay now)
+                        (${(singlePrices[minutes] / 100).toFixed(0)}, pay now)
                       </small>
                     </>
                   )}

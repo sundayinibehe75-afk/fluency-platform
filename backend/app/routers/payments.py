@@ -50,10 +50,12 @@ async def create_checkout(
 @router.get("/config")
 async def payment_config(db: AsyncSession = Depends(get_db)) -> dict:
     """What the frontend needs to show prices: provider and naira rate."""
-    rate = await paystack_service.get_rate(db) if settings.payment_provider == "paystack" else None
+    paystack = settings.payment_provider == "paystack"
+    in_naira = paystack and not paystack_service.charging_in_usd()
+    rate = await paystack_service.get_rate(db) if in_naira else None
     return {
         "provider": settings.payment_provider,
-        "charge_currency": "NGN" if settings.payment_provider == "paystack" else "USD",
+        "charge_currency": "NGN" if in_naira else "USD",
         "ngn_per_usd": float(rate) if rate is not None else None,
         "auto_renew": True,  # Stripe: always; Paystack: the student chooses
     }

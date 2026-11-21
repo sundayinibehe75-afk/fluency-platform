@@ -465,3 +465,23 @@ async def test_two_open_auto_renew_checkouts_make_only_one_renewing_plan(db):
     subs = (await db.execute(select(Subscription).where(Subscription.student_id == student.id))).scalars().all()
     grants = (await db.execute(select(CreditGrant).where(CreditGrant.student_id == student.id))).scalars().all()
     assert len(subs) == 1 and len(grants) == 2  # both months given, one renewal
+
+
+def test_naira_amounts_are_whole_naira():
+    from app.services import paystack_service
+
+    # $10 at ₦1352.93/$ = ₦13,529.30 -> ₦13,529
+    assert paystack_service.usd_cents_to_kobo(1000, Decimal("1352.93")) == 1352900
+    assert paystack_service.usd_cents_to_kobo(1000, Decimal("1352.96")) == 1353000
+
+
+async def test_charging_in_usd_sends_the_dollar_price_without_a_rate(db, monkeypatch):
+    from app.core.config import settings
+    from app.services import paystack_service
+
+    monkeypatch.setattr(settings, "paystack_currency", "USD")
+    student, booking = await _pending_booking(db)  # no exchange rate set at all
+    with patch.object(paystack_service, "_api", AsyncMock(return_value={"authorization_url": "https://pay"})) as api:
+        await paystack_service.start_booking_payment(db, booking, student)
+    body = api.call_args.args[2]
+    assert (body["amount"], body["currency"]) == (booking.price_cents, "USD")

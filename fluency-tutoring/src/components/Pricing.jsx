@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import api from '../hooks/useApi'
 import { useAuth } from '../hooks/useAuth'
 import { getErrorMessage } from '../utils/errors'
-import { nairaHint, usePaymentConfig } from '../hooks/usePaymentConfig'
+import { usePaymentConfig } from '../hooks/usePaymentConfig'
 import { useBackForwardReset } from '../hooks/useBackForwardReset'
 import { useT } from '../i18n/LanguageContext'
 
@@ -34,7 +34,6 @@ export default function Pricing() {
   const [error, setError] = useState('')
   const payConfig = usePaymentConfig()
   const { t } = useT()
-  const naira = (cents) => nairaHint(payConfig, cents) && t('pricing.naira', { amount: nairaHint(payConfig, cents) })
   useBackForwardReset(() => setBusy(null))
   // Paystack: the student chooses whether the plan renews. Stripe: always renews.
   const studentChooses = payConfig?.provider === 'paystack'
@@ -110,7 +109,6 @@ export default function Pricing() {
               <h3>{t('pricing.single.title')}</h3>
               <div className="price"><sup>$</sup>{dollars(single.price_cents)}</div>
               <p className="price-period">{t('pricing.single.period', { m: length })}</p>
-              {naira(single.price_cents) && <span className="price-naira">{naira(single.price_cents)}</span>}
               <ul className="pricing-features">
                 <li>{t('pricing.single.f1')}</li>
                 <li>{t('pricing.single.f2')}</li>
@@ -148,7 +146,6 @@ export default function Pricing() {
                 <h3>{t('pricing.plan.perWeek', { n: perWeek })}</h3>
                 <div className="price"><sup>$</sup>{dollars(p.price_cents)}</div>
                 <p className="price-period">{t('pricing.plan.period', { n: p.lessons_per_month, m: length })}</p>
-                {naira(p.price_cents) && <span className="price-naira">{naira(p.price_cents)}</span>}
                 <ul className="pricing-features">
                   <li>{t('pricing.plan.perLesson', { price: `$${dollars(perLesson)}` })}</li>
                   <li>{t('pricing.plan.reschedule')}</li>

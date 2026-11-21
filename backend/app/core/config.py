@@ -43,6 +43,10 @@ class Settings(BaseSettings):
 
     # Paystack secret key (sk_test_... or sk_live_...); also signs webhooks
     paystack_secret_key: str = ""
+    # "NGN": charge in naira at the live rate (works with a naira payout account).
+    # "USD": charge in dollars; Paystack converts and settles naira (or USD with a
+    # domiciliary account). USD must be enabled for the business by Paystack first.
+    paystack_currency: str = "NGN"
 
     # ------------------------------------------------------------------ #
     # Resend (transactional email)                                         #

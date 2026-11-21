@@ -189,8 +189,32 @@ async def _require_rate(db: AsyncSession) -> Decimal:
 
 
 def usd_cents_to_kobo(usd_cents: int, rate: Decimal) -> int:
-    """$10.00 (1000 cents) at ₦1500/$ = ₦15,000 = 1,500,000 kobo."""
-    return int((Decimal(usd_cents) * rate).to_integral_value())
+    """$10.00 (1000 cents) at ₦1352.93/$ = ₦13,529.30, rounded to whole naira:
+    ₦13,529 = 1,352,900 kobo (odd kobo amounts look strange at checkout)."""
+    kobo = Decimal(usd_cents) * rate
+    return int((kobo / 100).to_integral_value()) * 100
+
+
+def charging_in_usd() -> bool:
+    return settings.paystack_currency.strip().upper() == "USD"
+
+
+async def charge_amount(db: AsyncSession, usd_cents: int, require: bool = True) -> tuple[int, str] | None:
+    """What to ask Paystack for: (amount in the currency's subunit, currency).
+
+    USD: the dollar price as is (cents). NGN: converted at the live rate.
+    require=False returns None instead of raising when there's no rate.
+    """
+    if charging_in_usd():
+        return usd_cents, "USD"
+    rate = await (_require_rate(db) if require else get_rate(db))
+    if rate is None:
+        return None
+    return usd_cents_to_kobo(usd_cents, rate), CURRENCY
+
+
+def describe_amount(amount: int, currency: str) -> str:
+    return f"${amount / 100:,.2f}" if currency == "USD" else f"₦{amount / 100:,.0f}"
 
 
 # ---------------------------------------------------------------------------
@@ -245,15 +269,15 @@ def verify_signature(raw_body: bytes, signature: str | None) -> bool:
 
 async def start_booking_payment(db: AsyncSession, booking: Booking, student: User) -> str:
     """Start paying for a single lesson; returns the Paystack payment page URL."""
-    rate = await _require_rate(db)
+    amount, currency = await charge_amount(db, booking.price_cents)
     reference = _new_reference("bk")
     data = await _api(
         "POST",
         "/transaction/initialize",
         {
             "email": student.email,
-            "amount": usd_cents_to_kobo(booking.price_cents, rate),
-            "currency": CURRENCY,
+            "amount": amount,
+            "currency": currency,
             "reference": reference,
             "callback_url": f"{settings.frontend_url}/booking/success",
             "metadata": {
@@ -287,15 +311,15 @@ async def start_package_payment(
                           "Turn off its renewal first, or buy this month without renewal.",
             },
         )
-    rate = await _require_rate(db)
+    amount, currency = await charge_amount(db, plan.price_cents)
     reference = _new_reference("pk")
     data = await _api(
         "POST",
         "/transaction/initialize",
         {
             "email": student.email,
-            "amount": usd_cents_to_kobo(plan.price_cents, rate),
-            "currency": CURRENCY,
+            "amount": amount,
+            "currency": currency,
             "reference": reference,
             "callback_url": f"{settings.frontend_url}/dashboard",
             "metadata": {
@@ -653,10 +677,6 @@ def _plan_email(student: User, subject: str, heading: str, body: str, button: st
     )
 
 
-def _naira(kobo: int) -> str:
-    return f"₦{kobo / 100:,.0f}"
-
-
 async def renew_due_plans(db: AsyncSession) -> int:
     """Remind, renew, retry or stop Paystack plans. Returns plans renewed."""
     from app.core import timefmt
@@ -692,8 +712,10 @@ async def renew_due_plans(db: AsyncSession) -> int:
 
         # Heads-up a few days before the card is charged
         if now < end <= now + timedelta(days=RENEWAL_REMINDER_DAYS) and sub.reminder_sent_for != end:
-            rate = await get_rate(db)
-            amount = f" for about {_naira(usd_cents_to_kobo(plan.price_cents, rate))}" if rate else ""
+            charge = await charge_amount(db, plan.price_cents, require=False)
+            amount = ""
+            if charge and charge[1] != "USD":
+                amount = f" for about {describe_amount(*charge)}"
             _plan_email(
                 student,
                 "Your lessons renew soon",
@@ -713,8 +735,8 @@ async def renew_due_plans(db: AsyncSession) -> int:
         if sub.last_charge_attempt_at and now - sub.last_charge_attempt_at < RETRY_AFTER:
             continue
 
-        rate = await get_rate(db)
-        if rate is None:
+        charge = await charge_amount(db, plan.price_cents, require=False)
+        if charge is None:
             logger.error("No exchange rate: plan renewal postponed", extra={"subscription_id": str(sub.id)})
             continue
 
@@ -733,8 +755,8 @@ async def renew_due_plans(db: AsyncSession) -> int:
                 "/transaction/charge_authorization",
                 {
                     "email": student.email,
-                    "amount": usd_cents_to_kobo(plan.price_cents, rate),
-                    "currency": CURRENCY,
+                    "amount": charge[0],
+                    "currency": charge[1],
                     "authorization_code": sub.paystack_authorization_code,
                     "reference": reference,
                     "metadata": metadata,
